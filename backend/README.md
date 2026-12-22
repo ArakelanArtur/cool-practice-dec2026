@@ -5,6 +5,19 @@
 Существующий `main.go` пока содержит только `Hello, World!`: роутер, JWT-модуль
 и CRUD пользователей находятся в задачах Артура и здесь не подменяются.
 
+Структура следует backend из BooksAPI: данные, работа с БД, проверки и HTTP
+разделены по небольшим файлам.
+
+```text
+internal/
+├── models/user.go        # данные пользователя для проверки сессии
+├── schemas/auth.go       # поля JWT
+├── exceptions/user.go    # ошибки пользователя и авторизации
+├── repository/user.go    # запрос пользователя к PostgreSQL
+├── service/auth.go       # проверка токена и состояния пользователя
+└── middleware/auth.go    # Bearer-заголовок и HTTP-ответы
+```
+
 ## PostgreSQL 18 и миграции (#3)
 
 Из каталога `backend`:
@@ -42,25 +55,29 @@ FK для этого недостаточно: чат может принадл�
 
 ## Подключение авторизации (#8)
 
-`internal/auth.Require` — middleware Fiber **v3**. Его зависимости:
+`internal/middleware.RequireAuth` — middleware Fiber **v3**. Проверка сессии
+находится в `service.AuthService`, который получает две зависимости:
 
-- `auth.TokenVerifier`: JWT-модуль Артура реализует
-  `Verify(context.Context, string) (auth.Claims, error)`. До возврата claims
+- `service.TokenVerifier`: JWT-модуль Артура реализует
+  `Verify(context.Context, string) (schemas.TokenClaims, error)`. До возврата claims
   он проверяет подпись, разрешённый алгоритм и обязательный `exp`. Невалидный
   или истёкший токен возвращает ошибку. Выпуск токенов остаётся в задаче #5.
-- `auth.UserReader`: готовый PostgreSQL-адаптер
-  `postgres.NewAuthUsers(pool)` читает актуальную запись пользователя.
+- `service.UserRepository`: готовый `repository.NewUserRepository(pool)`
+  читает актуальную запись через `GetByID`.
 
 Публичные обработчики регистрируются **до** middleware. Пример подключения
 в роутере Артура (имена обработчиков здесь обозначают его код):
 
 ```go
+users := repository.NewUserRepository(pool)
+authService := service.NewAuthService(jwtVerifier, users)
+
 api := app.Group("/api/v1")
 api.Get("/health", health)
 api.Post("/users", register)
 api.Post("/auth/login", login)
 
-api.Use(auth.Require(jwtVerifier, postgres.NewAuthUsers(pool)))
+api.Use(middleware.RequireAuth(authService))
 api.Get("/users", listOrGetUser)
 api.Patch("/users", updateUser)
 api.Delete("/users", deleteUser)
@@ -69,7 +86,7 @@ api.Delete("/users", deleteUser)
 В защищённом обработчике:
 
 ```go
-user, ok := auth.CurrentUser(c)
+user, ok := middleware.GetCurrentUser(c)
 if !ok {
     return c.Status(401).JSON(fiber.Map{"error": "unauthorized"})
 }
@@ -84,8 +101,8 @@ Middleware возвращает `401 {"error":"unauthorized"}` при отсут
 
 Публичный `POST /users` нельзя закрывать обязательным middleware. Для
 административного создания пользователя его обработчик отдельно проверяет
-опциональный токен через тот же JWT-модуль и `AuthUsers.FindAuthUser`, включая
-совпадение `password_version`; только затем учитывает `privileges` из тела.
+опциональный токен через `authService.GetCurrentUser(ctx, token)`; только
+после успешной проверки и `user.Privileges == 1` учитывает `privileges` из тела.
 
 ## Проверки (#10)
 
@@ -110,10 +127,10 @@ docker stop messenger-test-db
 ```
 
 Дождитесь готовности БД (`docker exec messenger-test-db pg_isready -U
-messenger_test`), прежде чем запускать тесты. Набор `TestDatabaseIntegration`
-создаёт отдельную схему, проверяет up/down/up, параллельный запуск миграций,
+messenger_test`), прежде чем запускать тесты. Проверки БД создают отдельные
+схемы и проверяют up/down/up, параллельный запуск миграций,
 ограничения и каскады, смену `password_version` и удаление пользователя между
-запросами middleware. В конце удаляется только эта тестовая схема.
+запросами middleware. В конце удаляются только эти тестовые схемы.
 
 ### Полный users API
 
@@ -123,7 +140,7 @@ messenger_test`), прежде чем запускать тесты. Набор 
 ```bash
 export USER_API_BASE_URL='http://localhost:3000/api/v1'
 export USER_API_DATABASE_URL='postgres://messenger_test:messenger_test@localhost:55432/messenger_test?sslmode=disable'
-go test -v ./tests/integration -run '^TestUserAPI$' -timeout 2m
+go test -v ./tests/integration -run '^TestUser' -timeout 2m
 ```
 
 Обе переменные обязательны и должны указывать на один тестовый экземпляр.

@@ -1,4 +1,4 @@
-// Package migrations manages the PostgreSQL schema separately from server startup.
+// Package migrations применяет схему PostgreSQL отдельно от запуска сервера.
 package migrations
 
 import (
@@ -13,24 +13,24 @@ import (
 //go:embed *.sql
 var files embed.FS
 
-// Up applies the initial schema once, atomically. An advisory lock serializes
-// concurrent migration processes; a failed migration leaves no partial schema.
+// Up создаёт начальную схему. Повторный запуск не меняет существующие таблицы.
 func Up(ctx context.Context, pool *pgxpool.Pool) error {
-	return migrate(ctx, pool, false)
+	return migrate(ctx, pool, "up")
 }
 
-// Down rolls back the initial schema. It deletes all messenger data.
+// Down удаляет начальную схему вместе со всеми данными мессенджера.
 func Down(ctx context.Context, pool *pgxpool.Pool) error {
-	return migrate(ctx, pool, true)
+	return migrate(ctx, pool, "down")
 }
 
-func migrate(ctx context.Context, pool *pgxpool.Pool, down bool) error {
+func migrate(ctx context.Context, pool *pgxpool.Pool, direction string) error {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin migration: %w", err)
 	}
 	defer tx.Rollback(context.Background())
 
+	// Только один процесс может менять схему в каждый момент времени.
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(621226001)"); err != nil {
 		return fmt.Errorf("lock migrations: %w", err)
 	}
@@ -45,31 +45,30 @@ func migrate(ctx context.Context, pool *pgxpool.Pool, down bool) error {
 	if err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 1)").Scan(&applied); err != nil {
 		return fmt.Errorf("read migration history: %w", err)
 	}
-	if (!down && applied) || (down && !applied) {
+	if direction == "up" && applied {
+		return tx.Commit(ctx)
+	}
+	if direction == "down" && !applied {
 		return tx.Commit(ctx)
 	}
 
-	filename := "000001_initial.up.sql"
-	if down {
-		filename = "000001_initial.down.sql"
-	}
+	filename := "000001_initial." + direction + ".sql"
 	sql, err := files.ReadFile(filename)
 	if err != nil {
 		return fmt.Errorf("read migration: %w", err)
 	}
-	// Exec without arguments supports the multiple DDL statements in the file.
 	if _, err = tx.Exec(ctx, string(sql)); err != nil {
 		return fmt.Errorf("apply %s: %w", filename, err)
 	}
-	if err = recordVersion(ctx, tx, down); err != nil {
+	if err = recordVersion(ctx, tx, direction); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
 }
 
-func recordVersion(ctx context.Context, tx pgx.Tx, down bool) error {
+func recordVersion(ctx context.Context, tx pgx.Tx, direction string) error {
 	sql := "INSERT INTO schema_migrations (version) VALUES (1)"
-	if down {
+	if direction == "down" {
 		sql = "DELETE FROM schema_migrations WHERE version = 1"
 	}
 	if _, err := tx.Exec(ctx, sql); err != nil {
