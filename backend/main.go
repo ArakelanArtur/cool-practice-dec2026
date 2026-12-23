@@ -12,7 +12,10 @@ import (
 
 	"cool-practice/backend/internal/config"
 	"cool-practice/backend/internal/database"
+	"cool-practice/backend/internal/repository"
 	"cool-practice/backend/internal/router"
+	"cool-practice/backend/internal/service"
+	"cool-practice/backend/internal/token"
 )
 
 func main() {
@@ -38,5 +41,10 @@ func run() error {
 	}
 	defer pool.Close()
 
-	return router.New().Listen(":"+cfg.Port, fiber.ListenConfig{GracefulContext: ctx})
+	tokens, err := token.NewFromEnv()
+	if err != nil {
+		return err
+	}
+	accounts := service.NewAccounts(repository.NewUserRepository(pool), tokens)
+	return router.New(accounts).Listen(":"+cfg.Port, fiber.ListenConfig{GracefulContext: ctx})
 }

@@ -6,14 +6,17 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/recover"
 
 	"cool-practice/backend/internal/handlers"
+	"cool-practice/backend/internal/service"
 )
 
-func New() *fiber.App {
+func New(accounts *service.Accounts) *fiber.App {
 	app := fiber.New(fiber.Config{ErrorHandler: handlers.ErrorHandler})
 	app.Use(recover.New())
 
 	api := app.Group("/api/v1")
 	api.Get("/health", handlers.Health)
+	api.Post("/users", handlers.Register(accounts))
+	api.Post("/auth/login", handlers.Login(accounts))
 
 	return app
 }
