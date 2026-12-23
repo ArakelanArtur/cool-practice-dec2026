@@ -45,6 +45,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	accounts := service.NewAccounts(repository.NewUserRepository(pool), tokens)
-	return router.New(accounts).Listen(":"+cfg.Port, fiber.ListenConfig{GracefulContext: ctx})
+	users := repository.NewUserRepository(pool)
+	accounts := service.NewAccounts(users, tokens)
+	profiles := service.NewProfiles(users)
+	auth := service.NewAuthService(tokens, users)
+	return router.New(accounts, profiles, auth).Listen(":"+cfg.Port, fiber.ListenConfig{GracefulContext: ctx})
 }
