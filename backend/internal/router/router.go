@@ -10,7 +10,7 @@ import (
 	"cool-practice/backend/internal/service"
 )
 
-func New(accounts *service.Accounts, profiles *service.Profiles, auth *service.AuthService) *fiber.App {
+func New(accounts *service.Accounts, profiles *service.Profiles, mutations *service.UserMutations, auth *service.AuthService) *fiber.App {
 	app := fiber.New(fiber.Config{ErrorHandler: handlers.ErrorHandler})
 	app.Use(recover.New())
 
@@ -19,6 +19,8 @@ func New(accounts *service.Accounts, profiles *service.Profiles, auth *service.A
 	api.Post("/users", handlers.Register(accounts))
 	api.Post("/auth/login", handlers.Login(accounts))
 	api.Get("/users", middleware.RequireAuth(auth), handlers.Users(profiles))
+	api.Patch("/users", middleware.RequireAuth(auth), handlers.UpdateUser(mutations))
+	api.Delete("/users", middleware.RequireAuth(auth), handlers.DeleteUser(mutations))
 
 	return app
 }

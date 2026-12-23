@@ -48,6 +48,7 @@ func run() error {
 	users := repository.NewUserRepository(pool)
 	accounts := service.NewAccounts(users, tokens)
 	profiles := service.NewProfiles(users)
+	mutations := service.NewUserMutations(users, tokens)
 	auth := service.NewAuthService(tokens, users)
-	return router.New(accounts, profiles, auth).Listen(":"+cfg.Port, fiber.ListenConfig{GracefulContext: ctx})
+	return router.New(accounts, profiles, mutations, auth).Listen(":"+cfg.Port, fiber.ListenConfig{GracefulContext: ctx})
 }

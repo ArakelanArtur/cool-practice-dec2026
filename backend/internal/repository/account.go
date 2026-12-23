@@ -16,17 +16,21 @@ func (r *UserRepository) Create(ctx context.Context, username, email, hash strin
 	var u models.RegisteredUser
 	err := r.db.QueryRow(ctx, query, username, email, hash, privileges).Scan(
 		&u.ID, &u.Username, &u.Email, &u.Privileges, &u.RegisteredAt)
+	return u, userConflict(err)
+}
+
+func userConflict(err error) error {
 	// UNIQUE защищает и от одновременной регистрации с одинаковыми данными.
 	var dbErr *pgconn.PgError
 	if errors.As(err, &dbErr) && dbErr.Code == "23505" {
 		switch dbErr.ConstraintName {
 		case "users_username_key":
-			return u, exceptions.ErrUsernameTaken
+			return exceptions.ErrUsernameTaken
 		case "users_email_key":
-			return u, exceptions.ErrEmailTaken
+			return exceptions.ErrEmailTaken
 		}
 	}
-	return u, err
+	return err
 }
 
 func (r *UserRepository) GetForLogin(ctx context.Context, username string) (models.LoginRecord, error) {
